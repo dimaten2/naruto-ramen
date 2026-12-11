@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#15120f">
+  <title>Личный кабинет · Naruto Рамен</title>
+  <link rel="stylesheet" href="style.css?v=2">
+  <script src="i18n.js?v=2" defer></script>
+  <script src="site.js?v=2" defer></script>
+</head>
+<body data-page="account">
+  <a class="skip" href="#main" data-i18n="skip">К содержанию</a>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a href="index.html" class="brand" aria-label="Naruto Рамен, главная" data-i18n-aria-label="brandHome">
+        <span class="mark" aria-hidden="true"></span>
+        <span>NARUTO<span class="brand-accent"> <span data-i18n="brandMark">РАМЕН</span></span></span>
+      </a>
+      <nav aria-label="Главное меню" data-i18n-aria-label="nav"><a href="index.html" data-i18n="home">Главная</a><a href="menu.html" data-i18n="menu">Меню</a><a href="account.html" aria-current="page" data-i18n="account">Личный кабинет</a><a href="contacts.html" data-i18n="contacts">Контакты</a><a href="order.html" class="basket" data-i18n="cart">Корзина</a><div class="language-switch" role="group" aria-label="Язык сайта" data-i18n-aria-label="language">
+        <button type="button" lang="ru" data-lang="ru" aria-pressed="true" aria-label="Русский">RU</button>
+        <button type="button" lang="en" data-lang="en" aria-pressed="false" aria-label="English">EN</button>
+      </div></nav>
+    </div>
+  </header>
+  <main id="main"><div class="wrap section"><div class="intro"><h1 data-i18n="account">Личный кабинет</h1></div><p id="account-message" role="status" data-i18n="loadingProfile">Загружаем профиль…</p><div class="panel auth-card" id="auth" hidden>
+        <section id="login-view" aria-labelledby="login-title"><h2 id="login-title" tabindex="-1" data-i18n="login">Вход</h2><form class="fields" data-auth="login" novalidate><label><span data-i18n="email">Почта</span><input name="email" type="email" autocomplete=email maxlength=254 required><small class="field-error" data-error="email"></small></label><label><span data-i18n="password">Пароль</span><input name="password" type="password" autocomplete=current-password minlength=8 maxlength=128 required><small class="field-error" data-error="password"></small></label><button class="button" type="submit" data-i18n="signIn">Войти</button><p class="form-message" role="status"></p></form><p class="auth-switch"><span data-i18n="noAccount">Нет аккаунта?</span> <button class="auth-link" type="button" data-auth-view="register" data-i18n="signUp">Зарегистрироваться</button></p></section>
+        <section id="register-view" aria-labelledby="register-title" hidden><h2 id="register-title" tabindex="-1" data-i18n="register">Регистрация</h2><form class="fields" data-auth="register" novalidate><label><span data-i18n="name">Имя</span><input name="name" type="text" autocomplete="name" maxlength="80" required><small class="field-error" data-error="name"></small></label><label><span data-i18n="email">Почта</span><input name="email" type="email" autocomplete=email maxlength=254 required><small class="field-error" data-error="email"></small></label><label><span data-i18n="password">Пароль</span><input name="password" type="password" autocomplete=new-password minlength=8 maxlength=128 required><small class="field-error" data-error="password"></small></label><button class="button" type="submit" data-i18n="createAccount">Создать аккаунт</button><p class="form-message" role="status"></p></form><p class="auth-switch"><span data-i18n="hasAccount">Уже есть аккаунт?</span> <button class="auth-link" type="button" data-auth-view="login" data-i18n="signIn">Войти</button></p></section>
+      </div><div id="profile" hidden><div class="section-head"><h2 id="profile-name"></h2><button class="button secondary" id="logout" type="button" data-i18n="signOut">Выйти</button></div><section aria-labelledby="history"><div class="section-head"><h2 id="history" data-i18n="myOrders">Мои заказы</h2><button class="button secondary" id="refresh-orders" type="button" data-i18n="refreshOrders">Обновить статусы</button></div><div class="history" id="orders" aria-live="polite"></div></section></div></div></main>
+  <footer class="footer">
+    <div class="wrap footer-inner"><span class="footer-name">NARUTO <b data-i18n="brandMark">РАМЕН</b></span><a href="contacts.html" data-i18n="contacts">Контакты</a></div>
+  </footer>
+</body>
+</html>
