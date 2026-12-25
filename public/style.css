@@ -175,3 +175,6 @@ address { font-style: normal; }
   .filters .button { margin-top: 0; }
 }
 
+
+.status-chip[data-status="cancelled"] { border-color:#c3b9b3; color:#ded4ce; }
+.history-card > button { margin-top:1rem; }

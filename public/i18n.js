@@ -1,6 +1,18 @@
 "use strict";
 
 const phrases = {
+  closed: ["Кухня закрыта. Заказы принимаются с 10:00 до 22:00 по Москве.", "Kitchen closed. Order from 10:00 to 22:00 Moscow time."],
+  expired: ["Время уже прошло. Выберите другой интервал.", "This time has passed. Choose another slot."],
+  missingDish: ["Блюдо не найдено.", "Dish not found."],
+  sessionError: ["Не удалось сохранить вход. Проверьте cookies.", "Could not stay signed in. Check your cookies."],
+  kitchen: ["Кухня · Активные заказы", "Kitchen · Active orders"],
+  queueEmpty: ["Нет активных заказов.", "No active orders."],
+  cancelled: ["Отменён", "Cancelled"],
+  cancelOrder: ["Отменить заказ", "Cancel order"],
+  confirmCancel: ["Отменить заказ № {id}?", "Cancel order #{id}?"],
+  startCooking: ["Начать готовить", "Start cooking"],
+  finishCooking: ["Заказ готов", "Mark as ready"],
+  updated: ["Заказ № {id}", "Order #{id}"],
   "skip": [
     "К содержанию",
     "Skip to content"
@@ -554,6 +566,9 @@ const dishNames = {
 };
 
 const serverErrors = {
+  "Статус заказа уже изменился.": "The order status has already changed.",
+  "Доступ запрещён.": "Access denied.",
+  "Кухня закрыта. Заказы принимаются с 10:00 до 22:00 по Москве.": phrases.closed[1],
   "В поле есть недопустимые символы.": "This field contains unsupported characters.",
   "Введите корректный адрес почты.": "Enter a valid email address.",
   "Проверьте заполнение полей.": "Check the highlighted fields.",
@@ -638,7 +653,7 @@ const i18n = (() => {
 
   function delivery(label) {
     if (!english) return label;
-    if (label === phrases.asap[0]) return t("asap");
+    if (label.startsWith(phrases.asap[0])) return label.replace(phrases.asap[0], t("asap"));
     return label.replace(/^Сегодня(?=,)/, t("today")).replace(/^Завтра(?=,)/, t("tomorrow"));
   }
 

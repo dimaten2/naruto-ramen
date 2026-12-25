@@ -15,7 +15,9 @@ CREATE TABLE IF NOT EXISTS orders (
     id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
     request_id TEXT NOT NULL, created_at INTEGER NOT NULL, name TEXT NOT NULL,
     phone TEXT NOT NULL, address TEXT NOT NULL, delivery_time TEXT NOT NULL,
-    total INTEGER NOT NULL, UNIQUE(user_id, request_id)
+    total INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'accepted' CHECK(status IN ('accepted','preparing','ready','cancelled')),
+    UNIQUE(user_id, request_id)
 );
 CREATE TABLE IF NOT EXISTS order_items (
     order_id INTEGER NOT NULL REFERENCES orders(id),

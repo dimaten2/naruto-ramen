@@ -67,12 +67,33 @@ def check_password(password, stored):
     return hmac.compare_digest(hash_password(password, salt), stored)
 
 
+KITCHEN_HASH = os.environ.get("KITCHEN_HASH", "").strip()
+KITCHEN_EMAIL = "kitchen@naruto-ramen.example"
+STATUS = {"accepted": "Принят", "preparing": "Готовится", "ready": "Готов", "cancelled": "Отменён"}
+CLOSED = "Кухня закрыта. Заказы принимаются с 10:00 до 22:00 по Москве."
+
+
+def migrate(connection):
+    # Freeze the old calculated state once. SQLite DDL and data changes commit together.
+    connection.execute("BEGIN IMMEDIATE")
+    if "status" not in {row["name"] for row in connection.execute("PRAGMA table_info(orders)")}:
+        connection.execute("""ALTER TABLE orders ADD COLUMN status TEXT NOT NULL DEFAULT 'accepted'
+                              CHECK(status IN ('accepted','preparing','ready','cancelled'))""")
+        now = int(time.time())
+        connection.execute("""UPDATE orders SET status = CASE WHEN created_at <= ? THEN 'ready'
+                           WHEN created_at <= ? THEN 'preparing' ELSE 'accepted' END""", (now-90, now-30))
+    if KITCHEN_HASH:
+        connection.execute("INSERT OR IGNORE INTO users(name,email,password_hash) VALUES(?,?,?)",
+                           ("Кухня", KITCHEN_EMAIL, KITCHEN_HASH))
+
+
 def init_db():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     dishes = json.loads((ROOT / "menu.json").read_text(encoding="utf-8"))
     with db() as connection:
         connection.execute("PRAGMA journal_mode = WAL")
         connection.executescript((ROOT / "schema.sql").read_text(encoding="utf-8"))
+        migrate(connection)
         connection.executemany(
             """INSERT OR IGNORE INTO dishes
                (id, name, category, price, weight, ingredients, description)
@@ -150,7 +171,10 @@ def current_user(connection, token):
             (token_digest(token), int(time.time())),
         ).fetchone()
         if user:
-            return dict(user)
+            staff = bool(KITCHEN_HASH and user["email"] == KITCHEN_EMAIL and
+                         connection.execute("SELECT 1 FROM users WHERE id=? AND password_hash=?",
+                                            (user["id"], KITCHEN_HASH)).fetchone())
+            return {**dict(user), "kitchen": staff}
     raise APIError(401, "Войдите в личный кабинет.")
 
 
@@ -175,6 +199,8 @@ def authenticate(connection, data, path, old_token):
         name = text_field(data, errors, "name", 2, 80)
     validate(errors)
     if registering:
+        if email == KITCHEN_EMAIL:
+            raise APIError(409, "Почта уже зарегистрирована.")
         digest = hash_password(password)
         try:
             cursor = connection.execute(
@@ -195,9 +221,10 @@ def delivery_slots(now=None):
     today = now.date()
     opening = datetime.combine(today, clock_time(hour=OPENING_HOUR), MOSCOW)
     closing = datetime.combine(today, clock_time(hour=CLOSING_HOUR), MOSCOW)
-    slots = []
-    if opening <= now < closing:
-        slots.append({"id": "asap", "label": "Как можно скорее"})
+    if not opening <= now < closing:
+        return []
+    slots = [{"id": "asap", "label": "Как можно скорее",
+              "display": "Как можно скорее · " + (now + SLOT_DURATION).strftime("%d.%m.%Y, ~%H:%M")}]
     for day in range(2):
         start = opening + timedelta(days=day)
         end = closing + timedelta(days=day)
@@ -250,7 +277,11 @@ def create_order(connection, user_id, data):
     ).fetchone()
     if previous:
         return previous["id"]
-    selected = next((slot for slot in delivery_slots() if slot["id"] == delivery_id), None)
+    now = datetime.now(MOSCOW)
+    available = delivery_slots(now)
+    if not available:
+        raise APIError(422, CLOSED, {"delivery_time": CLOSED})
+    selected = next((slot for slot in available if slot["id"] == delivery_id), None)
     if not selected:
         raise APIError(422, "Это время уже недоступно.", {
             "delivery_time": "Выберите другой интервал.",
@@ -267,7 +298,7 @@ def create_order(connection, user_id, data):
     cursor = connection.execute(
         """INSERT INTO orders (user_id,request_id,created_at,name,phone,address,delivery_time,total)
            VALUES (?,?,?,?,?,?,?,?)""",
-        (user_id, request_id, int(time.time()), name, phone, address, delivery_time, total),
+        (user_id, request_id, int(now.timestamp()), name, phone, address, delivery_time, total),
     )
     order_id = cursor.lastrowid
     connection.executemany(
@@ -278,24 +309,19 @@ def create_order(connection, user_id, data):
 
 
 def orders_for(connection, user_id):
-    orders = connection.execute(
-        "SELECT id,created_at,delivery_time,total FROM orders WHERE user_id = ? ORDER BY id DESC",
-        (user_id,),
-    )
-    now = int(time.time())
+    query = "SELECT id,created_at,delivery_time,total,status FROM orders"
+    if user_id is None:
+        orders = connection.execute(query + " WHERE status IN ('accepted','preparing') ORDER BY id")
+    else:
+        orders = connection.execute(query + " WHERE user_id = ? ORDER BY id DESC", (user_id,))
     result = []
     for order in orders:
         items = connection.execute(
             "SELECT dish_id AS id,dish_name AS name,price,quantity FROM order_items WHERE order_id = ?",
             (order["id"],),
         )
-        elapsed = now - order["created_at"]
-        if elapsed < 30:
-            status, status_code = "Принят", "accepted"
-        elif elapsed < 90:
-            status, status_code = "Готовится", "preparing"
-        else:
-            status, status_code = "Готов", "ready"
+        status_code = order["status"]
+        status = STATUS[status_code]
         result.append({
             **dict(order), "status": status, "status_code": status_code,
             "items": [dict(item) for item in items],
@@ -350,6 +376,28 @@ def api(environ, path, method):
         if method == "GET" and path == "/api/orders":
             user = current_user(connection, token)
             return 200, orders_for(connection, user["id"]), []
+        if method == "GET" and path == "/api/kitchen":
+            if not current_user(connection, token)["kitchen"]:
+                raise APIError(403, "Доступ запрещён.")
+            return 200, orders_for(connection, None), []
+        if method == "POST" and path == "/api/orders/status":
+            user = current_user(connection, token)
+            data = json_body(environ)
+            order_id, target = data.get("id"), data.get("status")
+            if type(order_id) is not int or not 0 < order_id < 2**63:
+                raise APIError(422, "Проверьте номер заказа.")
+            if target == "cancelled":
+                changed = connection.execute("""UPDATE orders SET status='cancelled'
+                    WHERE id=? AND user_id=? AND status='accepted'""", (order_id, user["id"]))
+            elif user["kitchen"] and target in ("preparing", "ready"):
+                source = "accepted" if target == "preparing" else "preparing"
+                changed = connection.execute("UPDATE orders SET status=? WHERE id=? AND status=?",
+                                             (target, order_id, source))
+            else:
+                raise APIError(403, "Доступ запрещён.")
+            if not changed.rowcount:
+                raise APIError(409, "Статус заказа уже изменился.")
+            return 200, {"ok": True}, []
         if method == "POST" and path == "/api/orders":
             user = current_user(connection, token)
             order_id = create_order(connection, user["id"], json_body(environ))

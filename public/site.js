@@ -11,7 +11,22 @@ const portion = dish => dish.weight + (dish.category === "Напитки" ? " " 
 const rub = value => money.format(value) + " ₽";
 const image = dish => "assets/" + encodeURIComponent(dish.id) + ".webp";
 const detail = dish => "dish.html?id=" + encodeURIComponent(dish.id);
-const cartKey = "naruto-ramen-cart-v1";
+const guestKey = "naruto-cart-v2:guest";
+let cartKey = guestKey;
+let viewer;
+function selectCart(user) {
+  viewer = user;
+  cartKey = user ? "naruto-cart-v2:" + user.id : guestKey;
+  cart = readCart();
+  if (user && localStorage.getItem(guestKey)) {
+    const guest = readCart(guestKey);
+    for (const [id, quantity] of Object.entries(guest))
+      cart[id] = Math.min(99, (cart[id] || 0) + quantity);
+    localStorage.removeItem(guestKey);
+    updateCart();
+  }
+  updateCount();
+}
 const page = document.body.dataset.page;
 
 function element(tag, attrs = {}, ...children) {
@@ -44,9 +59,9 @@ async function api(path, data) {
   return payload;
 }
 
-function readCart() {
+function readCart(key = cartKey) {
   try {
-    const raw = JSON.parse(localStorage.getItem(cartKey) || "{}");
+    const raw = JSON.parse(localStorage.getItem(key) || "{}");
     return Object.fromEntries(Object.entries(raw).filter(([id, quantity]) =>
       /^[a-z0-9-]+$/.test(id) && Number.isInteger(quantity) && quantity > 0 && quantity <= 99
     ));
@@ -55,7 +70,7 @@ function readCart() {
   }
 }
 
-let cart = readCart();
+let cart = {};
 
 function updateCount() {
   const count = Object.values(cart).reduce((total, quantity) => total + quantity, 0);
@@ -195,6 +210,7 @@ async function catalog() {
 
 async function dishPage() {
   const id = new URLSearchParams(location.search).get("id") || "";
+  if (!id.trim()) throw new Error(t("missingDish"));
   const dish = await api("dishes/" + encodeURIComponent(id));
   document.title = dishText(dish, "name") + " · " + t("brand");
   $("#dish-detail").replaceChildren(element("article", { class: "dish" },
@@ -214,20 +230,23 @@ async function userOrNull() {
 }
 
 async function checkoutPage() {
-  const [dishes, user] = await Promise.all([api("dishes"), userOrNull()]);
+  const user = viewer;
+  const dishes = await api("dishes");
   const contents = $("#cart-items");
   const state = $("#checkout-state");
   const form = $("#checkout");
   const deliveryTime = form.elements.delivery_time;
   let requestId = crypto.randomUUID();
+  let closed = false;
   async function loadDeliveryTimes() {
     const selected = deliveryTime.value;
     const slots = await api("delivery-times");
+    closed = slots.length === 0;
     deliveryTime.replaceChildren(
       element("option", { value: "", disabled: "" }, t("chooseSlot")),
       ...slots.map(slot => element("option", { value: slot.id }, delivery(slot.label))));
     deliveryTime.value = slots.some(slot => slot.id === selected) ? selected :
-      (slots[0]?.id === "asap" ? "asap" : "");
+      "";
   }
   if (user) {
     form.elements.name.value = user.name;
@@ -275,9 +294,10 @@ async function checkoutPage() {
       contents.replaceChildren(element("p", {}, t("emptyCart")),
         element("a", { class: "text-link", href: "menu.html" }, t("openMenu")));
     }
-    form.hidden = !lines.length || !user;
+    form.hidden = !lines.length || !user || closed;
     state.hidden = !form.hidden;
     if (!lines.length) state.textContent = t("addDishHint");
+    else if (closed) state.textContent = t("closed");
     else if (!user) state.replaceChildren(t("checkoutAuthHint"),
       element("a", { class: "text-link", href: "account.html?next=order" }, t("checkoutAuthLink")), ".");
   }
@@ -290,6 +310,7 @@ async function checkoutPage() {
       return;
     }
     const items = dishes.filter(dish => cart[dish.id]).map(dish => ({ id: dish.id, quantity: cart[dish.id] }));
+    if ((await userOrNull())?.id !== user.id) return location.reload();
     contents.querySelectorAll("button").forEach(button => { button.disabled = true; });
     let order;
     try {
@@ -297,7 +318,9 @@ async function checkoutPage() {
     } catch (error) {
       render();
       if (error.fields?.delivery_time) {
-        await loadDeliveryTimes().catch(() => {});
+        deliveryTime.value = "";
+        await loadDeliveryTimes();
+        render();
         deliveryTime.focus();
       }
       throw error;
@@ -307,13 +330,27 @@ async function checkoutPage() {
     location.assign("account.html?created=" + order.id);
   });
   render();
+  if (user && Object.keys(cart).length) {
+    setInterval(async () => {
+      const previous = deliveryTime.value;
+      const wasClosed = closed;
+      try {
+        await loadDeliveryTimes();
+        if (closed !== wasClosed) render();
+        if (!closed && previous && !deliveryTime.value) {
+          setErrors(form, {delivery_time: t("expired")});
+          deliveryTime.focus();
+        }
+      } catch { /* The server validates the selection again on submit. */ }
+    }, 30000);
+  }
 }
 
 function orderCard(order) {
   return element("article", { class: "panel history-card" },
     element("div", { class: "section-head" },
       element("h3", {}, t("orderNumber", { id: order.id })),
-      element("span", { class: "status-chip", "data-status": order.status_code }, ["accepted", "preparing", "ready"].includes(order.status_code) ? t(order.status_code) : order.status)),
+      element("span", { class: "status-chip", "data-status": order.status_code }, ["accepted", "preparing", "ready", "cancelled"].includes(order.status_code) ? t(order.status_code) : order.status)),
     element("p", { class: "meta" }, orderDate.format(new Date(order.created_at)) + " · " + delivery(order.delivery_time)),
     element("ul", { class: "history-items" }, ...order.items.map(item =>
       element("li", {}, dishText(item, "name") + " × " + item.quantity + " · " + rub(item.price * item.quantity)))),
@@ -323,7 +360,7 @@ function orderCard(order) {
 async function accountPage() {
   const params = new URLSearchParams(location.search);
   const message = $("#account-message");
-  const user = await userOrNull();
+  const user = viewer;
   if (!user) {
     message.textContent = "";
     const auth = $("#auth");
@@ -339,6 +376,8 @@ async function accountPage() {
     for (const form of document.querySelectorAll("[data-auth]")) {
       bindForm(form, async data => {
         await api(form.dataset.auth, data);
+        if (!await userOrNull()) throw new Error(t("sessionError"));
+        localStorage.setItem("ramen-auth", crypto.randomUUID());
         location.assign(params.get("next") === "order" ? "order.html" : "account.html");
       });
     }
@@ -349,16 +388,48 @@ async function accountPage() {
   $("#profile").hidden = false;
   $("#profile-name").textContent = t("hello", { name: user.name });
   const orders = $("#orders");
+  const kitchen = user.kitchen;
+  if (kitchen) $("#history").textContent = t("kitchen");
+  let generation = 0;
+  let previous = "";
+  function cardWithAction(order) {
+    const card = orderCard(order);
+    const target = kitchen ? {accepted: "preparing", preparing: "ready"}[order.status_code]
+      : order.status_code === "accepted" ? "cancelled" : null;
+    if (!target) return card;
+    const label = {preparing: "startCooking", ready: "finishCooking", cancelled: "cancelOrder"}[target];
+    const button = element("button", {type: "button", class: "button secondary"}, t(label));
+    button.onclick = async () => {
+      if (target === "cancelled" && !confirm(t("confirmCancel", {id: order.id}))) return;
+      button.disabled = true;
+      try {
+        await api("orders/status", {id: order.id, status: target});
+        message.textContent = t("updated", {id: order.id}) + " · " + t(target);
+      } catch (error) {
+        message.textContent = error.message;
+      } finally {
+        button.disabled = false;
+        await refresh();
+      }
+    };
+    card.append(button);
+    return card;
+  }
   async function refresh() {
+    const current = ++generation;
     try {
-      const result = await api("orders");
-      orders.replaceChildren(...(result.length ? result.map(orderCard) : [element("p", {}, t("noOrders"))]));
+      const result = await api(kitchen ? "kitchen" : "orders");
+      if (generation !== current || previous === JSON.stringify(result)) return;
+      orders.replaceChildren(...(result.length ? result.map(cardWithAction) :
+        [element("p", {}, t(kitchen ? "queueEmpty" : "noOrders"))]));
+      previous = JSON.stringify(result);
     } catch (error) {
-      orders.textContent = error.message;
+      if (error.status === 401) return location.reload();
+      message.textContent = error.message;
     }
   }
   $("#logout").addEventListener("click", async () => {
-    try { await api("logout", {}); location.assign("account.html"); }
+    try { await api("logout", {}); localStorage.setItem("ramen-auth", crypto.randomUUID()); location.assign("account.html"); }
     catch (error) { message.textContent = error.message; }
   });
   $("#refresh-orders").addEventListener("click", refresh);
@@ -415,11 +486,16 @@ const errorTargets = { home: "#featured-dishes", menu: "#menu-dishes",
 i18n.apply();
 updateCount();
 window.addEventListener("storage", event => {
+  if (event.key === "ramen-auth") return location.reload();
   if (event.key !== cartKey) return;
   if (page === "order") location.reload();
   else { cart = readCart(); updateCount(); }
 });
-handlers[page]().catch(error => {
+window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
+userOrNull().then(user => {
+  selectCart(user);
+  return handlers[page]();
+}).catch(error => {
   const target = $(errorTargets[page] || "#main");
   const message = element("p", { role: "status" }, error.message);
   if (page === "dish") target.replaceChildren(element("h1", {}, t("dish")), message);
